@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Visits Dashboard</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<style>
+  *{box-sizing:border-box;}
+  body{ font-family:'Segoe UI', Arial, sans-serif; margin:0; background:#f4f5f7; color:#222; }
+  header{ background:#2d2d2d; color:white; padding:16px 24px; display:flex; justify-content:space-between; align-items:center;}
+  header h1{ font-size:18px; margin:0; }
+  .wrap{ padding: 20px; max-width: 1100px; margin: 0 auto; }
+  #loginBox{ max-width:340px; margin:80px auto; background:white; padding:28px; border-radius:12px; box-shadow:0 8px 24px rgba(0,0,0,0.1); }
+  #loginBox input{ width:100%; padding:10px; margin:10px 0; border:1px solid #ddd; border-radius:8px; font-size:14px; }
+  #loginBox button{ width:100%; padding:10px; background:#5f27cd; color:white; border:none; border-radius:8px; cursor:pointer; font-weight:600; }
+  #map{ height: 360px; border-radius: 12px; margin-bottom: 20px; }
+  table{ width:100%; border-collapse: collapse; background:white; border-radius:12px; overflow:hidden; box-shadow:0 4px 12px rgba(0,0,0,0.06);}
+  th, td{ padding: 10px 12px; text-align:left; font-size:13px; border-bottom:1px solid #eee; }
+  th{ background:#fafafa; }
+  .tag{ padding:2px 8px; border-radius:20px; font-size:11px; font-weight:600; }
+  .tag.shared{ background:#d4f8e8; color:#0a7a3e; }
+  .tag.denied{ background:#ffe3e3; color:#b00020; }
+  .tag.pageview{ background:#e3eeff; color:#1a4fbf; }
+  #err{ color:#b00020; margin-top:10px; font-size:13px; }
+  .hidden{ display:none; }
+  #refreshBtn{ background:#54a0ff; color:white; border:none; padding:8px 16px; border-radius:8px; cursor:pointer; font-size:13px; }
+</style>
+</head>
+<body>
+
+<div id="loginBox">
+  <h2>Dashboard login</h2>
+  <input type="password" id="pwInput" placeholder="Dashboard password" />
+  <button id="loginBtn">Enter</button>
+  <div id="err"></div>
+</div>
+
+<div id="dash" class="hidden">
+  <header>
+    <h1>🎉 Congrats Site — Visits Dashboard</h1>
+    <button id="refreshBtn">Refresh</button>
+  </header>
+  <div class="wrap">
+    <div id="map"></div>
+    <table>
+      <thead>
+        <tr>
+          <th>Time</th>
+          <th>Status</th>
+          <th>City / Region / Country</th>
+          <th>Exact Lat, Lng</th>
+          <th>IP</th>
+          <th>Device</th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+  const loginBox = document.getElementById('loginBox');
+  const dash = document.getElementById('dash');
+  const pwInput = document.getElementById('pwInput');
+  const loginBtn = document.getElementById('loginBtn');
+  const err = document.getElementById('err');
+  const rows = document.getElementById('rows');
+  const refreshBtn = document.getElementById('refreshBtn');
+
+  let map, markersLayer;
+  let password = '';
+
+  function initMap(){
+    map = L.map('map').setView([20, 0], 2);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors'
+    }).addTo(map);
+    markersLayer = L.layerGroup().addTo(map);
+  }
+
+  function statusTag(type){
+    if (type === 'location_shared') return '<span class="tag shared">Location shared</span>';
+    if (type === 'location_denied') return '<span class="tag denied">Declined</span>';
+    return '<span class="tag pageview">Page view</span>';
+  }
+
+  async function loadVisits(){
+    err.textContent = '';
+    try {
+      const res = await fetch('/api/visits', {
+        headers: { 'x-dashboard-password': password }
+      });
+      if (res.status === 401) {
+        err.textContent = 'Wrong password.';
+        return false;
+      }
+      const data = await res.json();
+      renderRows(data.visits || []);
+      renderMap(data.visits || []);
+      return true;
+    } catch (e) {
+      err.textContent = 'Failed to load visits.';
+      return false;
+    }
+  }
+
+  function renderRows(visits){
+    rows.innerHTML = visits.map(v => {
+      const time = new Date(v.createdAt).toLocaleString();
+      const loc = [v.approxLocation?.city, v.approxLocation?.region, v.approxLocation?.country]
+        .filter(Boolean).join(', ') || '—';
+      const exact = v.exactLocation
+        ? `${Number(v.exactLocation.latitude).toFixed(5)}, ${Number(v.exactLocation.longitude).toFixed(5)}`
+        : '—';
+      return `<tr>
+        <td>${time}</td>
+        <td>${statusTag(v.type)}</td>
+        <td>${loc}</td>
+        <td>${exact}</td>
+        <td>${v.ip || '—'}</td>
+        <td title="${v.userAgent || ''}">${(v.userAgent || '—').slice(0, 40)}</td>
+      </tr>`;
+    }).join('');
+  }
+
+  function renderMap(visits){
+    markersLayer.clearLayers();
+    visits.forEach(v => {
+      let lat, lng, label;
+      if (v.exactLocation) {
+        lat = v.exactLocation.latitude; lng = v.exactLocation.longitude;
+        label = `Exact location — shared ${new Date(v.createdAt).toLocaleString()}`;
+      } else if (v.approxLocation?.latitude && v.approxLocation?.longitude) {
+        lat = v.approxLocation.latitude; lng = v.approxLocation.longitude;
+        label = `Approx. (IP) — ${v.approxLocation.city || ''} ${v.approxLocation.country || ''}`;
+      }
+      if (lat && lng) {
+        L.circleMarker([lat, lng], {
+          radius: v.exactLocation ? 7 : 5,
+          color: v.exactLocation ? '#0a7a3e' : '#1a4fbf',
+          fillOpacity: 0.7
+        }).bindPopup(label).addTo(markersLayer);
+      }
+    });
+  }
+
+  loginBtn.addEventListener('click', async () => {
+    password = pwInput.value;
+    const ok = await loadVisits();
+    if (ok) {
+      loginBox.classList.add('hidden');
+      dash.classList.remove('hidden');
+      initMap();
+      renderMap(window.__lastVisits || []);
+      // re-render map now that Leaflet is initialized
+      loadVisits();
+    }
+  });
+
+  refreshBtn.addEventListener('click', loadVisits);
+  pwInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') loginBtn.click(); });
+</script>
+
+</body>
+</html>

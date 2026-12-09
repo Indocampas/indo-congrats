@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Congratulations! 🎉</title>
+<style>
+  :root{
+    --bg1:#ff6b6b; --bg2:#feca57; --bg3:#54a0ff; --card:#ffffff; --text:#2d2d2d;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
+    font-family:'Segoe UI', Arial, sans-serif;
+    background: linear-gradient(-45deg, var(--bg1), var(--bg2), var(--bg3), #5f27cd);
+    background-size: 400% 400%;
+    animation: gradientShift 12s ease infinite;
+    padding: 20px;
+  }
+  @keyframes gradientShift{
+    0%{background-position:0% 50%;}
+    50%{background-position:100% 50%;}
+    100%{background-position:0% 50%;}
+  }
+  .card{
+    background: var(--card);
+    border-radius: 24px;
+    padding: 40px 32px;
+    max-width: 480px;
+    width: 100%;
+    text-align: center;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+    position: relative;
+    z-index: 2;
+  }
+  .emoji{ font-size: 64px; margin-bottom: 10px; }
+  h1{
+    font-size: 32px; margin: 10px 0; color: var(--text);
+    background: linear-gradient(90deg, #ff6b6b, #feca57, #54a0ff);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+  p.message{ font-size: 16px; color:#555; line-height:1.6; margin-bottom: 24px; }
+  button#shareBtn{
+    background: linear-gradient(90deg, #54a0ff, #5f27cd);
+    color: white; border: none; padding: 14px 28px; font-size: 16px;
+    border-radius: 50px; cursor: pointer; font-weight: 600;
+    box-shadow: 0 8px 20px rgba(84,160,255,0.4);
+    transition: transform 0.2s ease;
+  }
+  button#shareBtn:hover{ transform: translateY(-2px); }
+  button#shareBtn:disabled{ opacity: 0.6; cursor: default; }
+  #status{ margin-top: 16px; font-size: 14px; color:#777; min-height: 20px; }
+  canvas#confetti{
+    position: fixed; top:0; left:0; width:100%; height:100%;
+    pointer-events:none; z-index: 1;
+  }
+</style>
+</head>
+<body>
+
+<canvas id="confetti"></canvas>
+
+<div class="card">
+  <div class="emoji">🎉</div>
+  <h1>Congratulations!</h1>
+  <p class="message">
+    You did amazing — You have won a price pool of 1,00,000 ! click below to see more .
+  </p>
+  <button id="shareBtn">Open</button>
+  <div id="status"></div>
+</div>
+
+<script>
+  // ---- Simple confetti animation (no external dependency) ----
+  const canvas = document.getElementById('confetti');
+  const ctx = canvas.getContext('2d');
+  function resize(){ canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+  resize();
+  window.addEventListener('resize', resize);
+
+  const colors = ['#ff6b6b','#feca57','#54a0ff','#5f27cd','#1dd1a1'];
+  const pieces = Array.from({length: 120}, () => ({
+    x: Math.random() * canvas.width,
+    y: Math.random() * -canvas.height,
+    size: 6 + Math.random() * 6,
+    speed: 2 + Math.random() * 3,
+    drift: (Math.random() - 0.5) * 2,
+    color: colors[Math.floor(Math.random() * colors.length)],
+    rotation: Math.random() * 360,
+    spin: (Math.random() - 0.5) * 6
+  }));
+
+  function draw(){
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    pieces.forEach(p => {
+      p.y += p.speed;
+      p.x += p.drift;
+      p.rotation += p.spin;
+      if (p.y > canvas.height) { p.y = -20; p.x = Math.random() * canvas.width; }
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rotation * Math.PI / 180);
+      ctx.fillStyle = p.color;
+      ctx.fillRect(-p.size/2, -p.size/2, p.size, p.size*0.6);
+      ctx.restore();
+    });
+    requestAnimationFrame(draw);
+  }
+  draw();
+
+  // ---- Log a basic pageview (IP-level only, no exact GPS) ----
+  fetch('/api/log-visit', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ type: 'pageview' })
+  }).catch(() => {});
+
+  // ---- Share Location button: explicit consent via browser prompt ----
+  const btn = document.getElementById('shareBtn');
+  const status = document.getElementById('status');
+
+  btn.addEventListener('click', () => {
+    if (!('geolocation' in navigator)) {
+      status.textContent = 'Location is not supported on this device/browser.';
+      return;
+    }
+    btn.disabled = true;
+    status.textContent = 'Requesting permission…';
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const { latitude, longitude, accuracy } = position.coords;
+        fetch('/api/log-visit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ type: 'location_shared', latitude, longitude, accuracy })
+        }).finally(() => {
+          status.textContent = '✅ Thanks for sharing! Hope you have a wonderful day.';
+        });
+      },
+      (error) => {
+        fetch('/api/log-visit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ type: 'location_denied' })
+        }).catch(() => {});
+        status.textContent = 'No worries — location was not shared.';
+        btn.disabled = false;
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  });
+</script>
+
+</body>
+</html>
